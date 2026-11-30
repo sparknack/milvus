@@ -37,6 +37,7 @@
 #include "folly/executors/thread_factory/PriorityThreadFactory.h"
 #include "storage/ThreadPools.h"
 #include "storage/LoadAdmissionController.h"
+#include "storage/LocalFileIOPool.h"
 
 namespace milvus::storage {
 namespace {
@@ -556,6 +557,7 @@ SetAsyncLoadSchedulingWeights(int urgent, int high, int low) {
             state.weights = weights;
         }
         ThreadPools::SetMiddleSchedulingWeights(weights);
+        LocalFileIOPool::GetInstance().SetSchedulingWeights(weights);
         admission.SetSchedulingWeights(weights);
     }
     // Promise completion may resume inline: hold no configuration lock here.
