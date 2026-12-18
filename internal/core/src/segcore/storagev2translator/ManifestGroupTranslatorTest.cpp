@@ -14,6 +14,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "common/ChunkWritePlan.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -480,9 +481,17 @@ TEST_P(ManifestGroupTranslatorTest, TestScalarColumnGroup) {
         batch.resident,
         (use_mmap ? cachinglayer::ResourceUsage{0, expected_batch_bytes}
                   : cachinglayer::ResourceUsage{expected_batch_bytes, 0}));
-    // The scalar group contains ARRAY fields, whose memory scratch is doubled.
+    // ARRAY doubles the transient bytes. Adjacent cells that fit one
+    // legacy read batch reuse the same pair of staging buffers.
+    const int64_t scratch = use_mmap ? ChunkWritePlan::kMaxBufferBytes : 0;
+    const auto transient = 2 * expected_batch_bytes;
+    const bool separate_batches =
+        estimate_cids.size() > 1 &&
+        (estimate_cids.back() != 1 ||
+         transient + scratch > FieldDataLoadBatchSplitTargetBytes());
     const cachinglayer::ResourceUsage expected_overhead{
-        2 * expected_batch_bytes, use_mmap ? expected_batch_bytes : 0};
+        transient + (separate_batches ? 2 : 1) * scratch,
+        use_mmap ? expected_batch_bytes : 0};
     EXPECT_EQ(batch.private_overhead + batch.shared_overhead,
               expected_overhead);
     EXPECT_EQ(batch.shared_overhead,
@@ -1502,7 +1511,18 @@ TEST_P(ManifestGroupTranslatorTest, AsyncOverheadBoundsWholeWindows) {
             ASSERT_TRUE(meta->loading_overhead_config.has_value());
             const auto& config = *meta->loading_overhead_config;
             ASSERT_TRUE(config.memory.has_value());
-            EXPECT_EQ(config.memory->max_runtime_unit, memory_bound);
+            const int64_t staging =
+                GetParam() ? ChunkWritePlan::kMaxBufferBytes : 0;
+            EXPECT_EQ(config.memory->max_runtime_unit,
+                      std::min(memory_bound,
+                               std::numeric_limits<int64_t>::max() - staging) +
+                          staging);
+            const auto first_two =
+                meta->chunk_memory_size_[0] + meta->chunk_memory_size_[1];
+            const auto usage = translator->estimated_loading_usage({1, 0});
+            EXPECT_EQ(usage.shared_overhead.memory_bytes,
+                      first_two * (group == 0 ? 2 : 1) +
+                          (first_two > window ? 2 : 1) * staging);
             if (GetParam()) {
                 ASSERT_TRUE(config.file.has_value());
                 EXPECT_EQ(config.file->max_runtime_unit, data_bound);

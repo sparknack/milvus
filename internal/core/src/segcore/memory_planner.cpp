@@ -28,6 +28,7 @@
 #include "arrow/api.h"
 #include "common/Channel.h"
 #include "common/Common.h"
+#include "common/ChunkWritePlan.h"
 #include "common/EasyAssert.h"
 #include "common/Utils.h"
 #include "common/protobuf_utils.h"
@@ -64,6 +65,31 @@ PositiveBytes(int64_t bytes, int64_t fallback) {
 }
 
 }  // namespace
+
+size_t
+MmapWriteScratchBytes(const std::unordered_map<FieldId, FieldMeta>& fields,
+                      int64_t max_rows) {
+    // All fields of one cell retain their offset tables until mmap release.
+    size_t bytes = ChunkWritePlan::kMaxBufferBytes;
+    for (const auto& [id, field] : fields) {
+        if (field.get_data_type() == DataType::VECTOR_ARRAY) {
+            const size_t words = field.is_element_nullable() ? 3 : 2;
+            bytes += (words * max_rows + 1) * sizeof(uint32_t);
+        } else if (field.get_data_type() == DataType::VECTOR_SPARSE_U32_F32) {
+            bytes += (max_rows + 1) * sizeof(uint64_t);
+        }
+    }
+    return bytes;
+}
+
+int64_t
+CellLoadingOverhead(int64_t bytes, bool has_array, int64_t scratch) {
+    const int64_t multiplier = has_array ? 2 : 1;
+    if (bytes > (std::numeric_limits<int64_t>::max() - scratch) / multiplier) {
+        return std::numeric_limits<int64_t>::max();
+    }
+    return bytes * multiplier + scratch;
+}
 
 int64_t
 FieldDataLoadBatchTargetBytes() {
@@ -343,7 +369,8 @@ LoadWithStrategy(const std::vector<std::string>& remote_files,
 
 std::vector<CellLoadBatch>
 PlanCellLoadBatches(std::vector<CellSpec> cell_specs,
-                    const int64_t memory_limit) {
+                    const int64_t memory_limit,
+                    size_t finalization_scratch_bytes) {
     if (cell_specs.empty()) {
         return {};
     }
@@ -370,21 +397,12 @@ PlanCellLoadBatches(std::vector<CellSpec> cell_specs,
         static_cast<size_t>(std::max<int64_t>(memory_limit, 1));
     std::vector<CellLoadBatch> batches;
     CellLoadBatch current{};
+    CellBatchSizer sizer(batch_limit_bytes, finalization_scratch_bytes);
 
     for (const auto& spec : cell_specs) {
         const auto cell_loading_overhead_bytes = CellLoadingOverheadBytes(spec);
-        const bool batch_full =
-            current.batch_loading_overhead_bytes > batch_limit_bytes ||
-            cell_loading_overhead_bytes >
-                batch_limit_bytes -
-                    std::min(current.batch_loading_overhead_bytes,
-                             batch_limit_bytes);
-        const bool should_split =
-            !current.cells.empty() &&
-            (spec.file_idx != current.file_idx ||
-             spec.local_rg_offset != current.rg_offset + current.rg_count ||
-             batch_full);
-        if (should_split) {
+        if (sizer.StartsBatch(spec, cell_loading_overhead_bytes) &&
+            !current.cells.empty()) {
             batches.push_back(std::move(current));
             current = {};
         }
@@ -393,7 +411,7 @@ PlanCellLoadBatches(std::vector<CellSpec> cell_specs,
             current.rg_offset = spec.local_rg_offset;
             current.rg_count = 0;
             current.batch_loaded_memory_bytes = 0;
-            current.batch_loading_overhead_bytes = 0;
+            current.batch_loading_overhead_bytes = finalization_scratch_bytes;
         }
         current.rg_count += spec.rg_count;
         current.batch_loaded_memory_bytes += spec.memory_size;
@@ -463,9 +481,11 @@ LoadCellBatchesAsync(OpContext* op_ctx,
                      BatchReaderFactory reader_factory,
                      int64_t memory_limit,
                      proto::common::LoadPriority priority,
-                     CellFinalizeFunc finalize_cell) {
+                     CellFinalizeFunc finalize_cell,
+                     size_t finalization_scratch_bytes) {
     const auto cell_count = cell_specs.size();
-    auto batches = PlanCellLoadBatches(std::move(cell_specs), memory_limit);
+    auto batches = PlanCellLoadBatches(
+        std::move(cell_specs), memory_limit, finalization_scratch_bytes);
     if (batches.empty()) {
         co_return std::vector<LoadedCellBatch>{};
     }

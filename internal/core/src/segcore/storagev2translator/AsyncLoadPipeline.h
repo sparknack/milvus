@@ -58,6 +58,8 @@ struct AsyncLoadPipelineOptions {
     // must satisfy the same lifetime and submission requirements as executor.
     std::function<folly::Executor::KeepAlive<>()>
         finalization_executor_provider{};
+    // Cells in one window are finalized sequentially under a single lease.
+    size_t finalization_scratch_bytes{0};
 };
 
 // Invoked concurrently for independent cells. request_index identifies the
@@ -66,7 +68,8 @@ struct AsyncLoadPipelineOptions {
 using CellReadCallback =
     std::function<void(std::span<std::shared_ptr<arrow::RecordBatch>>,
                        const CellSpec&,
-                       size_t request_index)>;
+                       size_t request_index,
+                       const folly::CancellationToken&)>;
 
 // Uses shared admission and concurrent windows, draining all started work on
 // failure. Callbacks run under the window lease; the first failure cancels peers.
@@ -77,6 +80,13 @@ ReadCellsAsync(const milvus::OpContext* ctx,
                std::shared_ptr<milvus_storage::api::ChunkReader> chunk_reader,
                CellReadCallback consume_cell,
                AsyncLoadPipelineOptions options = {});
+
+// The token includes cancellation from a failed sibling window.
+using AsyncCellFinalizeFunc =
+    std::function<folly::coro::Task<std::unique_ptr<milvus::GroupChunk>>(
+        const std::vector<std::shared_ptr<arrow::Table>>&,
+        int64_t,
+        const folly::CancellationToken&)>;
 
 using AsyncCellResult =
     std::pair<milvus::cachinglayer::cid_t, std::unique_ptr<milvus::GroupChunk>>;
@@ -93,7 +103,7 @@ LoadCellsAsync(const milvus::OpContext* ctx,
                int64_t segment_id,
                std::vector<CellSpec> cells,
                std::shared_ptr<milvus_storage::api::ChunkReader> chunk_reader,
-               CellFinalizeFunc finalize_cell,
+               AsyncCellFinalizeFunc finalize_cell,
                AsyncLoadPipelineOptions options = {});
 
 }  // namespace milvus::segcore::storagev2translator

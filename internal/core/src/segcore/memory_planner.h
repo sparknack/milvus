@@ -18,11 +18,15 @@
 #include <arrow/record_batch.h>
 #include <arrow/table.h>
 #include <cstddef>
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
+
+#include "common/FieldMeta.h"
 
 #include "folly/coro/Task.h"
 #include "common/Channel.h"
@@ -109,6 +113,15 @@ FieldDataLoadBatchSplitTargetBytes();
 int64_t
 FieldDataReadWindowBytes();
 
+// Cells finalize serially within each batch or window.
+size_t
+MmapWriteScratchBytes(const std::unordered_map<FieldId, FieldMeta>& fields,
+                      int64_t max_rows);
+
+// Includes ARRAY preparation and optionally the per-batch write buffers.
+int64_t
+CellLoadingOverhead(int64_t bytes, bool has_array, int64_t scratch = 0);
+
 // A cell specification: identifies a cell's location within a specific file.
 struct CellSpec {
     int64_t cid;              // cell id
@@ -119,6 +132,56 @@ struct CellSpec {
     int64_t loading_overhead_size =
         0;  // extra transient bytes during loading; 0 = memory_size
 };
+
+// Runtime planning and cache estimates traverse cells in file/row-group order.
+// The first cell always fits, even when it exceeds the target by itself.
+class CellBatchSizer {
+ public:
+    explicit CellBatchSizer(size_t limit, size_t scratch = 0)
+        : limit_(limit - std::min(limit, scratch)) {
+    }
+
+    bool
+    StartsBatch(const CellSpec& cell, size_t bytes) {
+        const bool start = bytes > remaining_ || cell.file_idx != file_ ||
+                           cell.local_rg_offset != end_;
+        if (start)
+            remaining_ = limit_;
+        remaining_ -= std::min(remaining_, bytes);
+        file_ = cell.file_idx;
+        end_ = cell.local_rg_offset + cell.rg_count;
+        return start;
+    }
+
+ private:
+    const size_t limit_;
+    size_t remaining_{0};
+    size_t file_{0};
+    int64_t end_{-1};
+};
+
+// Both translators assign cell IDs in physical order. Avoid materializing
+// runtime batches (and avoid copying the common already-sorted request).
+template <typename GetCell>
+size_t
+CountCellBatches(const std::vector<int64_t>& ids,
+                 CellBatchSizer sizer,
+                 bool split_by_memory,
+                 GetCell get_cell) {
+    std::vector<int64_t> sorted;
+    if (!std::is_sorted(ids.begin(), ids.end())) {
+        sorted = ids;
+        std::sort(sorted.begin(), sorted.end());
+    }
+    size_t count = 0;
+    for (auto id : sorted.empty() ? ids : sorted) {
+        const auto cell = get_cell(id);
+        count += sizer.StartsBatch(
+            cell,
+            split_by_memory ? cell.memory_size : cell.loading_overhead_size);
+    }
+    return count;
+}
 
 // One contiguous batch, shared by sealed loading and growing recovery.
 struct CellLoadBatch {
@@ -133,7 +196,9 @@ struct CellLoadBatch {
 // Sorts cells by file/offset and groups neighbors by estimated transient bytes.
 // A cell larger than the positive split target occupies its own batch.
 [[nodiscard]] std::vector<CellLoadBatch>
-PlanCellLoadBatches(std::vector<CellSpec> cell_specs, int64_t memory_limit);
+PlanCellLoadBatches(std::vector<CellSpec> cell_specs,
+                    int64_t memory_limit,
+                    size_t finalization_scratch_bytes = 0);
 
 struct LoadedCell {
     int64_t cid;
@@ -175,7 +240,8 @@ LoadCellBatchesAsync(milvus::OpContext* op_ctx,
                      BatchReaderFactory reader_factory,
                      int64_t memory_limit,
                      milvus::proto::common::LoadPriority priority,
-                     CellFinalizeFunc finalize_cell);
+                     CellFinalizeFunc finalize_cell,
+                     size_t finalization_scratch_bytes = 0);
 
 /**
  * Creates a BatchReaderFactory that reads from Parquet files via

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -138,7 +139,7 @@ class ChunkWriter final : public ChunkWriterBase {
         for (const auto& data : array_vec) {
             auto array = std::static_pointer_cast<ArrowType>(data);
             auto data_ptr = array->raw_values();
-            target->write(data_ptr, array->length() * dim_ * sizeof(T));
+            target->write_view(data_ptr, array->length() * dim_ * sizeof(T));
         }
     }
 
@@ -189,7 +190,7 @@ class NullableVectorChunkWriter final : public ChunkWriterBase {
             auto data_offset = binary_array->value_offset(0);
             auto data_ptr = binary_array->value_data()->data() + data_offset;
             int64_t valid_count = data->length() - binary_array->null_count();
-            target->write(data_ptr, valid_count * dim_ * sizeof(T));
+            target->write_view(data_ptr, valid_count * dim_ * sizeof(T));
         }
     }
 
@@ -214,9 +215,9 @@ ChunkWriter<arrow::BooleanArray, bool>::write_to_target(
 
     for (const auto& data : array_vec) {
         auto array = std::dynamic_pointer_cast<arrow::BooleanArray>(data);
-        for (int i = 0; i < array->length(); i++) {
-            auto value = array->Value(i);
-            target->write(&value, sizeof(bool));
+        if (array->length() != 0) {
+            target->write_booleans(
+                array->values()->data(), array->offset(), array->length());
         }
     }
 }
@@ -290,6 +291,12 @@ class ArrayChunkWriter : public ChunkWriterBase {
                     const std::shared_ptr<ChunkTarget>& target) override;
 
  private:
+    friend class ChunkWritePlan;
+
+    // Copies a range of the prepared payload, relative to its first row.
+    void
+    CopyPayload(size_t offset, std::span<uint8_t> output) const;
+
     const milvus::DataType element_type_;
     // Parsed protobufs cached by calculate_size so write_to_target does not
     // pay a second ScalarFieldProto parse per row.
@@ -381,7 +388,8 @@ create_chunk_buffer(
     const std::string& file_path = "",
     proto::common::LoadPriority load_priority =
         proto::common::LoadPriority::HIGH,
-    MmapChunkWritebackMode writeback_mode = MmapChunkWritebackMode::Disabled);
+    MmapChunkWritebackMode writeback_mode = MmapChunkWritebackMode::Disabled,
+    const ChunkWriteContext& context = {});
 
 // Create a Chunk view from an existing ChunkBuffer. Multiple Chunk instances
 // created from the same buffer will share the same underlying memory via
@@ -399,7 +407,8 @@ create_chunk(
     const std::string& file_path = "",
     proto::common::LoadPriority load_priority =
         proto::common::LoadPriority::HIGH,
-    MmapChunkWritebackMode writeback_mode = MmapChunkWritebackMode::Disabled);
+    MmapChunkWritebackMode writeback_mode = MmapChunkWritebackMode::Disabled,
+    const ChunkWriteContext& context = {});
 
 std::unordered_map<FieldId, std::shared_ptr<Chunk>>
 create_group_chunk(
@@ -410,7 +419,21 @@ create_group_chunk(
     const std::string& file_path = "",
     proto::common::LoadPriority load_priority =
         proto::common::LoadPriority::HIGH,
-    MmapChunkWritebackMode writeback_mode = MmapChunkWritebackMode::Disabled);
+    MmapChunkWritebackMode writeback_mode = MmapChunkWritebackMode::Disabled,
+    const ChunkWriteContext& context = {});
+
+// Borrows field metadata and Arrow arrays until completion. Run mmap work
+// on the file executor because Finish and mmap can still block.
+[[nodiscard]] folly::coro::Task<
+    std::unordered_map<FieldId, std::shared_ptr<Chunk>>>
+create_group_chunk_async(const std::vector<FieldId>& field_ids,
+                         const std::vector<FieldMeta>& field_metas,
+                         const std::vector<arrow::ArrayVector>& array_vec,
+                         bool mmap_populate,
+                         std::string file_path,
+                         proto::common::LoadPriority load_priority,
+                         MmapChunkWritebackMode writeback_mode,
+                         ChunkWriteContext context);
 
 arrow::ArrayVector
 read_single_column_batches(std::shared_ptr<arrow::RecordBatchReader> reader);
