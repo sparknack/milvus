@@ -10,6 +10,14 @@
 # or implied. See the License for the specific language governing permissions and limitations under the License.
 
 GO		  ?= go
+# Bound the nested toolchains for this temporary UAT image.
+export jobs := 16
+export CONAN_CPU_COUNT := 16
+export CMAKE_BUILD_PARALLEL_LEVEL := 16
+export CARGO_BUILD_JOBS := 16
+export OMP_THREAD_LIMIT := 16
+export GOFLAGS += -p=16
+export CMAKE_EXTRA_ARGS += -DMAKE_BUILD_ARGS=-j16
 PYTHON	  ?= python3
 RUFF	  ?= ruff
 PWD 	  := $(shell pwd)
