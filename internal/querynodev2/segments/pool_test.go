@@ -63,24 +63,21 @@ func TestResizePools(t *testing.T) {
 	})
 
 	t.Run("LoadPool", func(t *testing.T) {
-		expectedCap := hardware.GetCPUNum() * pt.CommonCfg.MiddlePriorityThreadCoreCoefficient.GetAsInt()
-
-		ResizeLoadPool(&config.Event{
-			HasUpdated: true,
-		})
-		assert.Equal(t, expectedCap, GetLoadPool().Cap())
-
-		pt.Save(pt.CommonCfg.MiddlePriorityThreadCoreCoefficient.Key, strconv.FormatFloat(pt.CommonCfg.MiddlePriorityThreadCoreCoefficient.GetAsFloat()*2, 'f', 10, 64))
-		ResizeLoadPool(&config.Event{
-			HasUpdated: true,
-		})
-		assert.Equal(t, expectedCap, GetLoadPool().Cap())
-
-		pt.Save(pt.CommonCfg.MiddlePriorityThreadCoreCoefficient.Key, "0")
-		ResizeLoadPool(&config.Event{
-			HasUpdated: true,
-		})
-		assert.Equal(t, expectedCap, GetLoadPool().Cap())
+		cpu := hardware.GetCPUNum()
+		key := pt.CommonCfg.MiddlePriorityThreadCoreCoefficient.Key
+		for _, tc := range []struct {
+			factor string
+			want   int
+		}{
+			{"2.0000000000", cpu * 2},
+			{"0.125", (cpu + 7) / 8},
+			{"1", cpu},
+			{"0", cpu * paramtable.DefaultMiddlePriorityThreadCoreCoefficient},
+		} {
+			assert.NoError(t, pt.Save(key, tc.factor))
+			ResizeLoadPool(&config.Event{HasUpdated: true})
+			assert.Equal(t, tc.want, GetLoadPool().Cap(), tc.factor)
+		}
 	})
 
 	t.Run("WarmupPool", func(t *testing.T) {

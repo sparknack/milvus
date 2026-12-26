@@ -166,7 +166,7 @@ func initMutatePool() {
 func initLoadPool() {
 	loadOnce.Do(func() {
 		pt := paramtable.Get()
-		poolSize := hardware.GetCPUNum() * pt.CommonCfg.MiddlePriorityThreadCoreCoefficient.GetAsInt()
+		poolSize := pt.CommonCfg.LoadPoolSize(hardware.GetCPUNum())
 		pool := conc.NewPool[any](
 			poolSize,
 			conc.WithPreAlloc(false),
@@ -305,7 +305,7 @@ func ResizeSQPool(evt *config.Event) {
 func ResizeLoadPool(evt *config.Event) {
 	if evt.HasUpdated {
 		pt := paramtable.Get()
-		newSize := hardware.GetCPUNum() * pt.CommonCfg.MiddlePriorityThreadCoreCoefficient.GetAsInt()
+		newSize := pt.CommonCfg.LoadPoolSize(hardware.GetCPUNum())
 		resizePool(GetLoadPool(), newSize, "LoadPool")
 	}
 }

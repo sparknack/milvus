@@ -45,13 +45,13 @@ func initExecutor() {
 	pt.Watch(pt.QueryNodeCfg.CGOPoolSizeRatio.Key, config.NewHandler("cgo.search."+pt.QueryNodeCfg.CGOPoolSizeRatio.Key, resetSearchThreadNum))
 
 	// Initialize load executor pool.
-	loadPoolSize := hardware.GetCPUNum() * pt.CommonCfg.MiddlePriorityThreadCoreCoefficient.GetAsInt()
+	loadPoolSize := pt.CommonCfg.LoadPoolSize(hardware.GetCPUNum())
 	C.executor_set_load_thread_num(C.int(loadPoolSize))
 
 	resetLoadThreadNum := func(evt *config.Event) {
 		if evt.HasUpdated {
 			pt := paramtable.Get()
-			newSize := hardware.GetCPUNum() * pt.CommonCfg.MiddlePriorityThreadCoreCoefficient.GetAsInt()
+			newSize := pt.CommonCfg.LoadPoolSize(hardware.GetCPUNum())
 			log.Info("reset cgo load thread num", zap.Int("thread_num", newSize))
 			C.executor_set_load_thread_num(C.int(newSize))
 		}

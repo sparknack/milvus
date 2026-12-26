@@ -444,6 +444,19 @@ type commonConfig struct {
 	SearchRequeryPolicy       ParamItem `refreshable:"true"`
 }
 
+// LoadPoolSize resolves the shared Go and CGO segment load limit. An integer
+// parse of a fractional factor would leave the native executor with no workers.
+func (p *commonConfig) LoadPoolSize(cpuNum int) int {
+	cpuNum = max(1, cpuNum)
+	factor := p.MiddlePriorityThreadCoreCoefficient.GetAsFloat()
+	workers := float64(cpuNum) * factor
+	if !(workers > 0 && workers <= math.MaxInt32) {
+		return min(cpuNum*DefaultMiddlePriorityThreadCoreCoefficient, math.MaxInt32)
+	}
+	// Avoid rounding an exact decimal product such as 50 * 0.14 up to 8.
+	return max(1, int(math.Ceil(math.Nextafter(workers, 0))))
+}
+
 func (p *commonConfig) init(base *BaseTable) {
 	p.EnableFastPB = ParamItem{
 		Key:          "common.enableFastPB",

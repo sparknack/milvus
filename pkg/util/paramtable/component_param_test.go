@@ -30,6 +30,39 @@ import (
 	"github.com/milvus-io/milvus/pkg/v2/util/hardware"
 )
 
+func TestLoadPoolSize(t *testing.T) {
+	params := &ComponentParam{}
+	base := NewBaseTable(SkipRemote(true))
+	t.Cleanup(base.mgr.Close)
+	params.Init(base)
+	cfg := &params.CommonCfg
+	key := cfg.MiddlePriorityThreadCoreCoefficient.Key
+	for _, tc := range []struct {
+		value string
+		cores int
+		want  int
+	}{
+		{"5", 6, 30},
+		{"0.125", 6, 1},
+		{"0.125", 12, 2},
+		{"0.01", 6, 1},
+		{"0.14", 50, 7},
+		{"1.5", 6, 9},
+		{"2.0000000000", 6, 12},
+		{"1", 0, 1},
+		{"1", -1, 1},
+	} {
+		require.NoError(t, params.Save(key, tc.value))
+		require.Equal(t, tc.want, cfg.LoadPoolSize(tc.cores), "value=%s cores=%d", tc.value, tc.cores)
+	}
+	for _, invalid := range []string{"0", "-1", "NaN", "+Inf", "abc", "1e100"} {
+		require.NoError(t, params.Save(key, invalid))
+		require.Equal(t, 6*DefaultMiddlePriorityThreadCoreCoefficient, cfg.LoadPoolSize(6), invalid)
+	}
+	require.NoError(t, params.Reset(key))
+	require.Equal(t, 6*DefaultMiddlePriorityThreadCoreCoefficient, cfg.LoadPoolSize(6))
+}
+
 func TestRequeryPoolSettings(t *testing.T) {
 	params := &ComponentParam{}
 	base := NewBaseTable(SkipRemote(true))
