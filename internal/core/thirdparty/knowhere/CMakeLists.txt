@@ -52,10 +52,32 @@ FetchContent_GetProperties( knowhere )
 if ( NOT knowhere_POPULATED )
     FetchContent_Populate( knowhere )
 
+    # Pin only Cardinal v2 for the load experiment. Knowhere v2.6.22 hardcodes this tag.
+    if (WITH_CARDINAL)
+        set(graph_cardinal_sha "22c9309c38a8c3dfc570d4a5db87b992d36df94c")
+        set(cardinal_cmake "${knowhere_SOURCE_DIR}/cmake/libs/cardinal/v2/CMakeLists.txt")
+        file(READ "${cardinal_cmake}" cardinal_config)
+        string(REPLACE "set(CARDINAL_VERSION v2.6.13)"
+                       "set(CARDINAL_VERSION ${graph_cardinal_sha})\nset(CARDINAL_VERSION_FORCE_CHECKOUT ON)"
+                       pinned_config "${cardinal_config}")
+        if (NOT pinned_config STREQUAL cardinal_config)
+            file(WRITE "${cardinal_cmake}" "${pinned_config}")
+        endif()
+    endif()
+
     # Adding the following target:
     # knowhere
     add_subdirectory( ${knowhere_SOURCE_DIR}
                       ${knowhere_BINARY_DIR} )
+    if (WITH_CARDINAL)
+        execute_process(COMMAND git -C "${knowhere_SOURCE_DIR}/thirdparty/cardinalv2" rev-parse HEAD
+                        OUTPUT_VARIABLE graph_cardinal_actual OUTPUT_STRIP_TRAILING_WHITESPACE
+                        COMMAND_ERROR_IS_FATAL ANY)
+        if (NOT graph_cardinal_actual STREQUAL graph_cardinal_sha)
+            message(FATAL_ERROR "Unexpected Cardinal revision ${graph_cardinal_actual}")
+        endif()
+        message(STATUS "Verified Cardinal v2 revision ${graph_cardinal_actual}")
+    endif()
 endif()
 
 # get prometheus COMPILE_OPTIONS
