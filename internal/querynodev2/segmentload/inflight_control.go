@@ -34,6 +34,7 @@ func loadInflightPolicy() inflightPolicy {
 	cfg := &paramtable.Get().QueryNodeCfg
 	return inflightPolicy{
 		minRatio:      cfg.LoadMinInflightRatio.GetAsFloat(),
+		peakDecrease:  cfg.LoadUATPeakDecrease.GetAsBool(),
 		decreaseRatio: cfg.LoadDecreaseRatio.GetAsFloat(),
 		increaseRatio: cfg.LoadIncreaseRatio.GetAsFloat(),
 		pressureWait:  time.Duration(cfg.LoadPressureWaitMs.GetAsInt64()) * time.Millisecond,

@@ -28,6 +28,7 @@ const (
 )
 
 type inflightPolicy struct {
+	peakDecrease                           bool
 	minRatio, decreaseRatio, increaseRatio float64
 	pressureWait                           time.Duration
 }
@@ -104,8 +105,12 @@ func (w *inflightWindow) sample(now time.Time, utilization float64, oldestWait t
 		peaks := h.busyPeaks
 		*h = inflightHistory{busyPeaks: [2]uint64{peaks[1], activity.peak}}
 		if peaks[0] != 0 && !now.Before(w.nextChange) {
-			peak := min(w.target, max(peaks[0], peaks[1], activity.peak))
-			next = max(floor, peak-min(peak, inflightLimit(peak, policy.decreaseRatio)))
+			peak := max(peaks[0], peaks[1], activity.peak)
+			if !policy.peakDecrease {
+				peak = min(w.target, peak)
+			}
+			reduced := peak - min(peak, inflightLimit(peak, policy.decreaseRatio))
+			next = max(floor, min(w.target, reduced))
 		}
 	case healthy:
 		h.busyPeaks = [2]uint64{}

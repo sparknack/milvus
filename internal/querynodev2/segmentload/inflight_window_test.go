@@ -227,3 +227,31 @@ func TestInflightPolicyRefresh(t *testing.T) {
 	tick(0, 0, inflightInterval{})
 	require.EqualValues(t, ceiling, w.target, "raising the floor cannot exceed the ceiling")
 }
+
+func TestInflightUATPeakDecrease(t *testing.T) {
+	for _, usePeak := range []bool{false, true} {
+		w := inflightWindow{mode: "enforce", target: 128 << 20, ceiling: 128 << 20}
+		policy := inflightPolicy{peakDecrease: usePeak, decreaseRatio: 0.25, pressureWait: 150 * time.Millisecond}
+		now := time.Now()
+		pressure := func(peak uint64, ticks int) {
+			for i := 0; i < ticks; i++ {
+				now = now.Add(inflightSamplePeriod)
+				w.sample(now, 0.95, time.Second, inflightInterval{peak: peak << 20, overlapped: true}, policy)
+			}
+		}
+		pressure(112, 3)
+		require.EqualValues(t, 84<<20, w.target)
+		pressure(112, 20)
+		if usePeak {
+			require.EqualValues(t, 84<<20, w.target)
+			pressure(120, 3)
+			require.EqualValues(t, 84<<20, w.target)
+			pressure(80, 3)
+			require.EqualValues(t, 60<<20, w.target)
+		} else {
+			require.EqualValues(t, 63<<20, w.target)
+		}
+		pressure(36, 22)
+		require.EqualValues(t, 32<<20, w.target)
+	}
+}

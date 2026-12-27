@@ -4970,6 +4970,7 @@ type queryNodeConfig struct {
 	LoadMaxInflightRatio     ParamItem `refreshable:"true"`
 	LoadDecreaseRatio        ParamItem `refreshable:"true"`
 	LoadIncreaseRatio        ParamItem `refreshable:"true"`
+	LoadUATPeakDecrease      ParamItem `refreshable:"true"`
 	LoadPressureWaitMs       ParamItem `refreshable:"true"`
 
 	// Load settings are internal and independent of the persisted storage format.
@@ -5173,6 +5174,12 @@ func (p *queryNodeConfig) initLoadPacerParams(base *BaseTable) {
 		},
 	}
 	p.LoadPressureWaitMs.Init(base.mgr)
+	// UAT comparison only. Switch between rounds with no loads in flight.
+	p.LoadUATPeakDecrease = ParamItem{
+		Key: prefix + "uatPeakDecrease", Version: "3.1.0", DefaultValue: "false", Export: true,
+		Doc: "UAT only. Apply the decrease to the observed peak before capping at the target.",
+	}
+	p.LoadUATPeakDecrease.Init(base.mgr)
 }
 
 func (p *queryNodeConfig) init(base *BaseTable, storage *LocalStorageConfig) {
