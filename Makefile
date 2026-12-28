@@ -10,6 +10,15 @@
 # or implied. See the License for the specific language governing permissions and limitations under the License.
 
 GO		  ?= go
+# Keep nested toolchains within the UAT build concurrency limit.
+export jobs := 16
+export CONAN_CPU_COUNT := 16
+export CMAKE_BUILD_PARALLEL_LEVEL := 16
+export CARGO_BUILD_JOBS := 16
+export OMP_THREAD_LIMIT := 16
+export GOMAXPROCS := 16
+export GOFLAGS += -p=16
+export CMAKE_EXTRA_ARGS += -DMAKE_BUILD_ARGS=-j16
 PWD 	  := $(shell pwd)
 GOPATH	:= $(shell $(GO) env GOPATH)
 SHELL 	:= /bin/bash
