@@ -10,6 +10,15 @@
 # or implied. See the License for the specific language governing permissions and limitations under the License.
 
 GO		  ?= go
+# Keep nested toolchains within half of the 16-job budget per architecture.
+export jobs := 8
+export CONAN_CPU_COUNT := 8
+export CMAKE_BUILD_PARALLEL_LEVEL := 8
+export CARGO_BUILD_JOBS := 8
+export OMP_THREAD_LIMIT := 8
+export GOMAXPROCS := 8
+export GOFLAGS += -p=8
+export CMAKE_EXTRA_ARGS += -DMAKE_BUILD_ARGS=-j8
 PYTHON	  ?= python3
 RUFF	  ?= ruff
 PWD 	  := $(shell pwd)
